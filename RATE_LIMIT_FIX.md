@@ -1,45 +1,29 @@
-# 🚨 IMPORTANT: GitHub API Rate Limit Fix
+# GitHub API rate limits
 
-## Problem
-You're seeing: **"Failed to load issues. Please try again."**
-This is because GitHub limits unauthenticated API requests to **60 per hour**.
+An HTTP 403 or 429 can reflect rate limiting or another access problem. Check the response headers and status before concluding that the quota is exhausted.
 
-## Solution (Takes 2 minutes!)
+## Local setup
 
-### Step 1: Get a GitHub Token
-1. Go to: https://github.com/settings/tokens
-2. Click **"Generate new token (classic)"**
-3. Give it a name: `IssueBeacon`
-4. **DON'T select any scopes/permissions** (we only need public repo access)
-5. Click **"Generate token"** at the bottom
-6. **COPY the token** (starts with `ghp_`)
+The default GitHub API client supports unauthenticated public requests. Angular's development configuration replaces environment.ts with environment.local.ts, which is ignored by Git.
 
-### Step 2: Add Token to Your App
-1. Open `src/environments/environment.ts`
-2. Find the line: `githubToken: ''`
-3. Paste your token between the quotes:
-   ```typescript
-   githubToken: 'ghp_xxxxxxxxxxxxxxxxxxxx'
-   ```
-4. Save the file
+For a fresh checkout:
 
-### Step 3: Reload the App
-- The app will automatically reload
-- Issues should now load successfully!
-- You now have 5,000 requests/hour instead of 60
+```powershell
+Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts
+npm ci
+npm start
+```
 
-## ✅ Benefits
-- ✅ No more rate limit errors
-- ✅ 5,000 requests/hour (vs 60)
-- ✅ Faster, more reliable loading
-- ✅ Token is safe (environment.ts is in .gitignore)
+Do not overwrite an existing local configuration. Leave githubToken empty.
 
-## ⚠️ Security Notes
-- Your token is automatically excluded from Git (already in .gitignore)
-- Never share your token publicly
-- Token only has public repo read access (safe)
-- If leaked, just delete it from GitHub and create a new one
+## Responding to limits
 
----
+- Reduce duplicate queries by using cached results and narrower searches.
+- When a rate limit is reached, respect Retry-After or the API reset time before trying again. Do not immediately retry in a loop.
+- See [GitHub REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) for current limits and guidance.
 
-**That's it! Your app should work perfectly now.** 🎉
+## Credential safety
+
+The environment fields are embedded in frontend JavaScript. Never put a real token in tracked environment.ts, environment.prod.ts, a frontend build, or browser-delivered code, even if the original source file is ignored. The current app sends requests directly from the browser. For a hosted app that needs authenticated requests, use a trusted server-side design with minimal permissions, caching and request limits.
+
+If a credential was ever committed or included in a public build, revoke it in GitHub. Removing it from the latest source alone is not sufficient.

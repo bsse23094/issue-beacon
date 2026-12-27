@@ -7,7 +7,6 @@ A premium GitHub analytics and issue exploration platform built with **Angular 1
 [![Angular](https://img.shields.io/badge/Angular-19.2-DD0031?logo=angular)](https://angular.io/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?logo=tailwindcss)](https://tailwindcss.com/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
 
@@ -78,7 +77,7 @@ A premium GitHub analytics and issue exploration platform built with **Angular 1
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Node.js 18+  
+- Node.js 22  
 - npm  
 - Git  
 
@@ -87,9 +86,10 @@ A premium GitHub analytics and issue exploration platform built with **Angular 1
 ```bash
 git clone https://github.com/bsse23094/issue-beacon.git
 cd issue-beacon
-npm install
+npm ci
 
-cp src/environments/environment.template.ts src/environments/environment.ts
+# Create the ignored development configuration (leave githubToken empty).
+cp src/environments/environment.template.ts src/environments/environment.local.ts
 ```
 
 ### Run
@@ -98,38 +98,17 @@ cp src/environments/environment.template.ts src/environments/environment.ts
 npm start
 ```
 
-Then open **http://localhost:4200**.
+On Windows PowerShell use `Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts` instead of cp if needed. On an existing checkout, preserve an existing local configuration. Then open **http://localhost:4200**.
 
 ---
 
-## 🔑 GitHub API Token (Optional)
+## GitHub API rate limits and credential safety
 
-### Rate Limits
-| Mode | Requests / hour |
-|------|------------------|
-| Without token | 60 |
-| With token | 5000 |
+The application can query public GitHub data without a token. Cache results, narrow searches, and respect API rate-limit responses.
 
-### Steps
+All Angular environment values used by this client are compiled into browser-delivered JavaScript. A secret is not protected merely because an environment file is ignored by Git. Both environment.ts and environment.prod.ts are tracked; keep their githubToken values empty, and never put credentials in a published build. The development configuration uses the ignored environment.local.ts file. Keep that token empty for normal use too.
 
-1. Go to **Settings → Developer Settings → Personal Access Tokens**
-2. Click **Generate new token (classic)**
-3. No scopes needed  
-4. Copy your token
-
-### Add to environment
-
-```ts
-export const environment = {
-  production: false,
-  githubApiBase: 'https://api.github.com',
-  githubToken: 'ghp_YOUR_TOKEN_HERE'
-};
-```
-
-**Do NOT commit tokens.**  
-`environment.ts` is already gitignored.
-
+If authentication is needed for a deployed application, use a server-side credential flow with narrow permissions and explicit request limits; that architecture is not implemented here. See [rate-limit troubleshooting](RATE_LIMIT_FIX.md).
 ---
 
 ## 📖 Usage
@@ -231,8 +210,7 @@ dist/github-issue-explorer/browser/
 
 ```bash
 npm test
-npm run e2e
-npm run test:coverage
+npm test -- --watch=false --browsers=ChromeHeadless --code-coverage
 ```
 
 ---
@@ -257,12 +235,12 @@ npm run test:coverage
 4. Push  
 5. Open PR  
 
-Do NOT commit environment.ts or tokens.
+Never commit credentials or embed them in the published client. Keep tracked environment files token-free.
 
 ---
 
 ## 📝 License
-MIT License.
+The README previously identified MIT; no root LICENSE file is currently present. Confirm the license with the repository owner before reuse or redistribution.
 
 ---
 

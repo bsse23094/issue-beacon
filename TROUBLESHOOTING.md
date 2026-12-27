@@ -27,29 +27,9 @@ npm start
 
 **Symptoms:** Error 403, "API rate limit exceeded"
 
-**Solution:** Add GitHub Personal Access Token
+**Solution:** Check the rate-limit response, use cached results where available, reduce unnecessary requests, and wait until the reset time or Retry-After value. See [RATE_LIMIT_FIX.md](RATE_LIMIT_FIX.md).
 
-1. Go to https://github.com/settings/tokens
-2. Generate new token (classic) with `public_repo` scope
-3. Add to `src/app/services/github.service.ts`:
-
-```typescript
-import { HttpHeaders } from '@angular/common/http';
-
-export class GithubService {
-  private readonly headers = new HttpHeaders({
-    'Authorization': 'token YOUR_TOKEN_HERE'
-  });
-
-  getIssues(...) {
-    return this.http.get<Issue[]>(url, { 
-      params, 
-      headers: this.headers,  // Add this
-      observe: 'response' 
-    });
-  }
-}
-```
+Do not hardcode a GitHub token in the service or a frontend environment file. Angular bundles its environment values into client-side JavaScript, and the troubleshooting error alone does not establish that increasing permissions will solve it.
 
 ### 3. IndexedDB Errors
 

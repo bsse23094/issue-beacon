@@ -112,10 +112,11 @@ interface IssueComment {
 ## 🚀 Running the App
 
 ```powershell
-# Install dependencies
-npm install
+# Install locked dependencies and prepare a fresh local environment
+npm ci
+Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts
 
-# Start dev server
+# Start dev server (keep githubToken empty; preserve an existing local configuration)
 npm start
 
 # Build for production
@@ -148,13 +149,8 @@ Edit `github.service.ts`:
 ```typescript
 constructor(private http: HttpClient, private db: DbService) {}
 
-// Add headers to requests
-private readonly headers = new HttpHeaders({
-  'Authorization': 'token YOUR_GITHUB_TOKEN'
-});
-
-// Update HTTP calls to include headers
-this.http.get<Issue[]>(url, { params, headers: this.headers, observe: 'response' })
+// Requests are made to the public API from the browser.
+// Do not hardcode credentials here or in an Angular environment.
 ```
 
 ## 📦 Dependencies
@@ -180,7 +176,7 @@ this.http.get<Issue[]>(url, { params, headers: this.headers, observe: 'response'
 
 1. **CSS Linter Warnings** - `@tailwind` directives show as "unknown at rule" in editors. This is normal and doesn't affect builds.
 
-2. **Rate Limiting** - GitHub API has a 60 req/hour limit for unauthenticated requests. Add a token to increase to 5,000 req/hour.
+2. **Rate Limiting** - Unauthenticated public requests are rate-limited. Respect reset/retry headers and use caching. See RATE_LIMIT_FIX.md; frontend environment settings are not secret storage.
 
 3. **SSR Compatibility** - IndexedDB only works client-side. The app handles this gracefully.
 
