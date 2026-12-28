@@ -80,7 +80,7 @@ export class AppComponent implements OnInit, AfterViewInit, OnDestroy {
   ngOnInit(): void {
     // Force dark mode only
     this.theme.setDarkMode(true);
-    this.loadIssues();
+    // The active route owns data requests; do not fetch an invisible second issue list.
   }
 
   loadIssues(): void {

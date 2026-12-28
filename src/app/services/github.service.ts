@@ -1,32 +1,101 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpParams, HttpResponse } from '@angular/common/http';
-import { Observable, of, throwError } from 'rxjs';
-import { catchError, map, tap } from 'rxjs/operators';
+import { HttpClient, HttpErrorResponse, HttpParams, HttpResponse } from '@angular/common/http';
+import { Observable, Subscription, defer, from, of, throwError } from 'rxjs';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 import { Issue, IssueComment } from '../models';
-import { DbService } from './db.service';
+import { CachedIssuePage, DbService, PaginationLinks } from './db.service';
+import { GithubRateLimit, GithubRateLimitError } from './github-rate-limit';
 
-export interface PaginationLinks {
-  first?: string;
-  prev?: string;
-  next?: string;
-  last?: string;
+export type { PaginationLinks } from './db.service';
+export interface IssuePageResult {
+  issues: Issue[];
+  links: PaginationLinks;
+  source: 'network' | 'cache';
+  cachedAt: number;
+  stale: boolean;
+  retryAt?: number;
+  fallback?: boolean;
 }
 
-@Injectable({
-  providedIn: 'root'
-})
+@Injectable({ providedIn: 'root' })
 export class GithubService {
   private readonly baseUrl = environment.githubApiBase;
+  private readonly rateLimit = new GithubRateLimit();
+  private readonly queue: Array<() => void> = [];
+  private active = false;
 
-  constructor(
-    private http: HttpClient,
-    private db: DbService
-  ) {}
+  constructor(private http: HttpClient, private db: DbService) {}
 
-  /**
-   * Fetch issues for a repository with optional filters
-   */
+  // One in-flight request at a time. Check the cooldown as each queued
+  // request starts, not when a component constructs its observable.
+  // Unsubscribing cancels queued or active work; nothing retries automatically.
+  private request<T>(create: () => Observable<HttpResponse<T>>): Observable<HttpResponse<T>> {
+    return new Observable(observer => {
+      let inner: Subscription | undefined;
+      let started = false;
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (started) {
+          this.active = false;
+          this.pump();
+        } else {
+          const index = this.queue.indexOf(run);
+          if (index >= 0) this.queue.splice(index, 1);
+        }
+      };
+      const run = () => {
+        started = true;
+        const until = this.rateLimit.remainingUntil();
+        if (until !== null) {
+          observer.error(new GithubRateLimitError(until));
+          finish();
+          return;
+        }
+        try {
+          inner = create().subscribe({
+            next: response => {
+              this.rateLimit.observeSuccess(response.headers);
+              observer.next(response);
+            },
+            error: error => {
+              observer.error(this.rateLimit.observeError(error));
+              finish();
+            },
+            complete: () => {
+              observer.complete();
+              finish();
+            }
+          });
+        } catch (error) {
+          observer.error(error);
+          finish();
+        }
+      };
+      this.queue.push(run);
+      this.pump();
+      return () => { inner?.unsubscribe(); finish(); };
+    });
+  }
+
+  private pump() {
+    if (this.active || !this.queue.length) return;
+    this.active = true;
+    this.queue.shift()!();
+  }
+
+  private get<T>(url: string, params?: HttpParams): Observable<T> {
+    return this.request(() => this.http.get<T>(url, { params, observe: 'response' }))
+      .pipe(map(response => response.body as T));
+  }
+
+  private repoUrl(owner: string, repo: string): string {
+    return `${this.baseUrl}/repos/${encodeURIComponent(owner.trim())}/${encodeURIComponent(repo.trim())}`;
+  }
+
+  /** Page-specific cache includes exact filters, sort, page size and pagination links. */
   getIssues(
     owner: string,
     repo: string,
@@ -38,271 +107,122 @@ export class GithubService {
       page?: number;
       per_page?: number;
     } = {}
-  ): Observable<{ issues: Issue[]; links: PaginationLinks }> {
-    let params = new HttpParams();
-    
-    if (options.state) params = params.set('state', options.state);
-    if (options.labels) params = params.set('labels', options.labels);
-    if (options.sort) params = params.set('sort', options.sort);
-    if (options.direction) params = params.set('direction', options.direction);
-    if (options.page) params = params.set('page', options.page.toString());
-    if (options.per_page) params = params.set('per_page', options.per_page.toString());
+  ): Observable<IssuePageResult> {
+    let params = new HttpParams()
+      .set('state', options.state ?? 'open')
+      .set('sort', options.sort ?? 'created')
+      .set('direction', options.direction ?? 'desc')
+      .set('page', options.page ?? 1)
+      .set('per_page', options.per_page ?? 30);
+    if (options.labels?.trim()) params = params.set('labels', options.labels.trim());
+    const url = `${this.repoUrl(owner, repo)}/issues`;
+    const key = `${owner.trim().toLowerCase()}/${repo.trim().toLowerCase()}?${params.toString()}`;
+    return defer(() => from(this.db.getCachedIssuePage(key).catch(() => null))).pipe(
+      switchMap(cached => {
+        if (cached && Date.now() - cached.cachedAt < this.db.freshDuration) {
+          return of(this.cachedResult(cached));
+        }
+        return this.request(() => this.http.get<Issue[]>(url, {
+          params, observe: 'response', headers: { Accept: 'application/vnd.github+json' }
+        })).pipe(
+          switchMap(response => {
+            const page: CachedIssuePage = {
+              key,
+              issues: response.body ?? [],
+              links: this.parseLinkHeader(response.headers.get('Link')),
+              cachedAt: Date.now()
+            };
+            // Cache empty successful pages too. A failed cache write must not
+            // prevent displaying a genuine network response.
+            return from(this.db.cacheIssuePage(page).catch(() => {})).pipe(
+              map(() => ({
+                issues: page.issues, links: page.links, cachedAt: page.cachedAt,
+                source: 'network' as const, stale: false, retryAt: this.rateLimit.remainingUntil() ?? undefined
+              }))
+            );
+          }),
+          catchError(error => {
+            if (cached && (error instanceof GithubRateLimitError ||
+              (error instanceof HttpErrorResponse && (error.status === 0 || error.status >= 500)))) {
+              return of(this.cachedResult(cached, true));
+            }
+            return throwError(() => error);
+          })
+        );
+      })
+    );
+  }
 
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues`;
-
-    console.log('Fetching issues from:', url);
-    console.log('With params:', params.toString());
-
-    // Build headers
-    const headers: any = {
-      'Accept': 'application/vnd.github.v3+json'
+  private cachedResult(page: CachedIssuePage, fallback = false): IssuePageResult {
+    return {
+      issues: page.issues, links: page.links, cachedAt: page.cachedAt,
+      source: 'cache', stale: Date.now() - page.cachedAt >= this.db.freshDuration,
+      fallback, retryAt: this.rateLimit.remainingUntil() ?? undefined
     };
-
-    // Add authorization token if available
-    if (environment.githubToken) {
-      headers['Authorization'] = `token ${environment.githubToken}`;
-    }
-
-    return this.http.get<Issue[]>(url, { 
-      params, 
-      observe: 'response',
-      headers
-    }).pipe(
-      map((response: HttpResponse<Issue[]>) => {
-        console.log('Successfully fetched issues:', response.body?.length);
-        return {
-          issues: response.body || [],
-          links: this.parseLinkHeader(response.headers.get('Link'))
-        };
-      }),
-      tap(({ issues }) => {
-        // Cache issues in IndexedDB
-        if (issues.length > 0) {
-          this.db.cacheIssues(owner, repo, issues).catch(err => {
-            console.error('Failed to cache issues:', err);
-          });
-        }
-      }),
-      catchError(error => {
-        console.error('Error fetching issues:', error);
-        console.error('Error status:', error.status);
-        console.error('Error message:', error.message);
-        
-        if (error.status === 403) {
-          console.warn('⚠️ GitHub API rate limit exceeded!');
-          console.warn('💡 Solution: Add a GitHub Personal Access Token in environment.ts');
-          console.warn('📝 Get one at: https://github.com/settings/tokens');
-        }
-        
-        // Try to return cached data on error
-        return this.getCachedIssues(owner, repo);
-      })
-    );
   }
 
-  /**
-   * Get a single issue by number
-   */
   getIssue(owner: string, repo: string, issueNumber: number): Observable<Issue> {
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues/${issueNumber}`;
-    
-    return this.http.get<Issue>(url).pipe(
-      tap(issue => {
-        this.db.cacheIssue(owner, repo, issue).catch(console.error);
-      }),
-      catchError(error => {
-        console.error('Error fetching issue:', error);
-        return throwError(() => error);
-      })
+    return this.get<Issue>(`${this.repoUrl(owner, repo)}/issues/${issueNumber}`).pipe(
+      tap(issue => { this.db.cacheIssue(owner, repo, issue).catch(() => {}); })
     );
   }
 
-  /**
-   * Get comments for an issue
-   */
   getIssueComments(owner: string, repo: string, issueNumber: number): Observable<IssueComment[]> {
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/issues/${issueNumber}/comments`;
-    
-    return this.http.get<IssueComment[]>(url).pipe(
-      catchError(error => {
-        console.error('Error fetching comments:', error);
-        return of([]);
-      })
-    );
+    return this.get<IssueComment[]>(`${this.repoUrl(owner, repo)}/issues/${issueNumber}/comments`);
   }
 
-  /**
-   * Render markdown using GitHub API (optional, can be replaced with client-side)
-   */
+  /** Optional GitHub markdown endpoint; the current UI renders locally. */
   renderMarkdown(text: string): Observable<string> {
-    const url = `${this.baseUrl}/markdown`;
-    
-    return this.http.post(url, { text, mode: 'gfm' }, { responseType: 'text' }).pipe(
-      catchError(() => of(text)) // Fallback to raw text
+    return this.request(() => this.http.post(`${this.baseUrl}/markdown`, { text, mode: 'gfm' },
+      { responseType: 'text', observe: 'response' })).pipe(
+      map(response => response.body ?? text),
+      catchError(() => of(text))
     );
   }
 
-  /**
-   * Get cached issues from IndexedDB
-   */
-  private getCachedIssues(owner: string, repo: string): Observable<{ issues: Issue[]; links: PaginationLinks }> {
-    return new Observable(observer => {
-      this.db.getCachedIssues(owner, repo).then(cached => {
-        if (cached) {
-          observer.next({ issues: cached, links: {} });
-          observer.complete();
-        } else {
-          observer.error(new Error('No cached data available'));
-        }
-      }).catch(error => observer.error(error));
-    });
-  }
-
-  /**
-   * Parse GitHub's Link header for pagination
-   */
   private parseLinkHeader(linkHeader: string | null): PaginationLinks {
-    if (!linkHeader) return {};
-
     const links: PaginationLinks = {};
-    const parts = linkHeader.split(',');
-
-    parts.forEach(part => {
-      const section = part.split(';');
-      if (section.length !== 2) return;
-
-      const url = section[0].replace(/<(.*)>/, '$1').trim();
-      const name = section[1].replace(/rel="(.*)"/, '$1').trim();
-
-      links[name as keyof PaginationLinks] = url;
-    });
-
+    if (!linkHeader) return links;
+    for (const part of linkHeader.split(',')) {
+      const match = part.match(/<([^>]+)>\s*;\s*rel="(first|prev|next|last)"/);
+      if (match) links[match[2] as keyof PaginationLinks] = match[1];
+    }
     return links;
   }
 
-  /**
-   * Get commits for a repository
-   */
-  getCommits(
-    owner: string,
-    repo: string,
-    options: {
-      sha?: string;
-      path?: string;
-      author?: string;
-      since?: string;
-      until?: string;
-      per_page?: number;
-      page?: number;
-    } = {}
-  ): Observable<any[]> {
+  getCommits(owner: string, repo: string, options: {
+    sha?: string; path?: string; author?: string; since?: string; until?: string; per_page?: number; page?: number;
+  } = {}): Observable<any[]> {
     let params = new HttpParams();
-    
-    if (options.sha) params = params.set('sha', options.sha);
-    if (options.path) params = params.set('path', options.path);
-    if (options.author) params = params.set('author', options.author);
-    if (options.since) params = params.set('since', options.since);
-    if (options.until) params = params.set('until', options.until);
-    if (options.per_page) params = params.set('per_page', options.per_page.toString());
-    if (options.page) params = params.set('page', options.page.toString());
-
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/commits`;
-
-    return this.http.get<any[]>(url, { params }).pipe(
-      catchError(error => {
-        console.error('Error fetching commits:', error);
-        return throwError(() => new Error('Failed to fetch commits'));
-      })
-    );
+    for (const [key, value] of Object.entries(options)) {
+      if (value !== undefined) params = params.set(key, String(value));
+    }
+    return this.get<any[]>(`${this.repoUrl(owner, repo)}/commits`, params);
   }
 
-  /**
-   * Get repository stats
-   */
   getRepoStats(owner: string, repo: string): Observable<any> {
-    const url = `${this.baseUrl}/repos/${owner}/${repo}`;
-    
-    return this.http.get<any>(url).pipe(
-      catchError(error => {
-        console.error('Error fetching repo stats:', error);
-        return throwError(() => new Error('Failed to fetch repository stats'));
-      })
-    );
+    return this.get<any>(this.repoUrl(owner, repo));
   }
 
-  /**
-   * Get languages used in a repository
-   */
   getRepoLanguages(owner: string, repo: string): Observable<any> {
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/languages`;
-    
-    return this.http.get<any>(url).pipe(
-      catchError(error => {
-        console.error('Error fetching repo languages:', error);
-        return throwError(() => new Error('Failed to fetch repository languages'));
-      })
-    );
+    return this.get<any>(`${this.repoUrl(owner, repo)}/languages`);
   }
 
-  /**
-   * Get contributors for a repository
-   */
   getContributors(owner: string, repo: string): Observable<any[]> {
-    const url = `${this.baseUrl}/repos/${owner}/${repo}/contributors`;
-    
-    return this.http.get<any[]>(url, { params: new HttpParams().set('per_page', '100') }).pipe(
-      catchError(error => {
-        console.error('Error fetching contributors:', error);
-        return throwError(() => new Error('Failed to fetch contributors'));
-      })
-    );
+    return this.get<any[]>(`${this.repoUrl(owner, repo)}/contributors`, new HttpParams().set('per_page', '100'));
   }
 
-  /**
-   * Get a user's public profile
-   */
   getUser(username: string): Observable<any> {
-    const url = `${this.baseUrl}/users/${username}`;
-
-    return this.http.get<any>(url).pipe(
-      catchError(error => {
-        console.error('Error fetching user:', error);
-        return throwError(() => new Error(`Failed to load profile for ${username}`));
-      })
-    );
+    return this.get<any>(`${this.baseUrl}/users/${encodeURIComponent(username.trim())}`);
   }
 
-  /**
-   * Get a user's repositories (paginated)
-   */
   getUserRepos(username: string, page = 1, per_page = 100): Observable<any[]> {
-    const url = `${this.baseUrl}/users/${username}/repos`;
-    const params = new HttpParams()
-      .set('per_page', per_page.toString())
-      .set('page', page.toString())
-      .set('sort', 'updated');
-
-    return this.http.get<any[]>(url, { params }).pipe(
-      catchError(error => {
-        console.error('Error fetching user repositories:', error);
-        return throwError(() => new Error(`Failed to load repositories for ${username}`));
-      })
-    );
+    return this.get<any[]>(`${this.baseUrl}/users/${encodeURIComponent(username.trim())}/repos`,
+      new HttpParams().set('per_page', per_page).set('page', page).set('sort', 'updated'));
   }
 
-  /**
-   * Get recent public events for a user (used to approximate activity)
-   */
   getUserEvents(username: string, per_page = 100): Observable<any[]> {
-    const url = `${this.baseUrl}/users/${username}/events`;
-    const params = new HttpParams().set('per_page', Math.min(per_page, 100).toString());
-
-    return this.http.get<any[]>(url, { params }).pipe(
-      catchError(error => {
-        console.error('Error fetching user events:', error);
-        return throwError(() => new Error(`Failed to load activity for ${username}`));
-      })
-    );
+    return this.get<any[]>(`${this.baseUrl}/users/${encodeURIComponent(username.trim())}/events`,
+      new HttpParams().set('per_page', Math.min(per_page, 100)));
   }
 }
-

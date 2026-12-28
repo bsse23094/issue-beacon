@@ -4,22 +4,21 @@ An HTTP 403 or 429 can reflect rate limiting or another access problem. Check th
 
 ## Local setup
 
-The default GitHub API client supports unauthenticated public requests. Angular's development configuration replaces environment.ts with environment.local.ts, which is ignored by Git.
+The default GitHub API client supports unauthenticated public requests. Fresh checkouts use tracked public configuration. The legacy ignored environment.local.ts is not loaded or overwritten.
 
 For a fresh checkout:
 
 ```powershell
-Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts
 npm ci
 npm start
 ```
 
-Do not overwrite an existing local configuration. Leave githubToken empty.
+No token or generated local config is needed.
 
 ## Responding to limits
 
-- Reduce duplicate queries by using cached results and narrower searches.
-- When a rate limit is reached, respect Retry-After or the API reset time before trying again. Do not immediately retry in a loop.
+- Successful issue pages (including empty results and pagination) are cached per exact repository, state, labels, sort, direction and page. Five-minute fresh results avoid another API request; matching pages at most 24 hours old can be shown with a stale-data notice after a throttle, network or server error. Forbidden and not-found are not hidden behind cache.
+- The client serializes requests and persists a local cooldown after a rate-limit response or a successful response with zero remaining quota. It respects Retry-After and the primary reset time; recognized headerless secondary limits use a minimum one-minute backoff, increasing after consecutive failures. Requests never retry automatically. This is browser-local protection, not a guarantee about GitHub’s shared IP quota.
 - See [GitHub REST API rate limits](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) for current limits and guidance.
 
 ## Credential safety

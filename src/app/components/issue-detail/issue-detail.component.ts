@@ -5,6 +5,7 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { GithubService } from '../../services/github.service';
 import { MarkdownService } from '../../services/markdown.service';
 import { Issue, IssueComment } from '../../models';
+import { githubErrorMessage } from '../../services/github-rate-limit';
 
 @Component({
   selector: 'app-issue-detail',
@@ -18,6 +19,8 @@ export class IssueDetailComponent implements OnInit {
   comments: IssueComment[] = [];
   loading = false;
   error: string | null = null;
+  commentsError: string | null = null;
+  commentsLoading = false;
   
   owner = '';
   repo = '';
@@ -45,6 +48,9 @@ export class IssueDetailComponent implements OnInit {
   async loadIssue() {
     this.loading = true;
     this.error = null;
+    this.comments = [];
+    this.commentsError = null;
+    this.commentsLoading = true;
 
     try {
       // Load issue
@@ -61,7 +67,7 @@ export class IssueDetailComponent implements OnInit {
           this.loading = false;
         },
         error: (err) => {
-          this.error = 'Failed to load issue';
+          this.error = githubErrorMessage(err, 'Failed to load issue');
           this.loading = false;
           console.error(err);
         },
@@ -71,6 +77,7 @@ export class IssueDetailComponent implements OnInit {
       this.githubService.getIssueComments(this.owner, this.repo, this.issueNumber).subscribe({
         next: async (comments) => {
           this.comments = comments;
+          this.commentsLoading = false;
           
           // Render markdown for each comment
           for (const comment of comments) {
@@ -79,7 +86,8 @@ export class IssueDetailComponent implements OnInit {
           }
         },
         error: (err) => {
-          console.error('Failed to load comments:', err);
+          this.commentsError = githubErrorMessage(err, 'Failed to load comments.');
+          this.commentsLoading = false;
         },
       });
     } catch (err) {

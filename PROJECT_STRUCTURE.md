@@ -112,11 +112,10 @@ interface IssueComment {
 ## 🚀 Running the App
 
 ```powershell
-# Install locked dependencies and prepare a fresh local environment
+# Install locked dependencies
 npm ci
-Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts
 
-# Start dev server (keep githubToken empty; preserve an existing local configuration)
+# Start dev server (public requests; no credential or local config required)
 npm start
 
 # Build for production

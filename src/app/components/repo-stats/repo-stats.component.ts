@@ -1,3 +1,4 @@
+import { githubErrorMessage } from '../../services/github-rate-limit';
 import { Component, OnInit, AfterViewInit, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -82,7 +83,7 @@ export class RepoStatsComponent implements OnInit, AfterViewInit {
         }, 100);
       },
       error: (err) => {
-        this.error = err.message || 'Failed to load repository stats';
+        this.error = githubErrorMessage(err, 'Failed to load repository stats');
         this.loading = false;
       }
     });

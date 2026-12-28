@@ -88,8 +88,6 @@ git clone https://github.com/bsse23094/issue-beacon.git
 cd issue-beacon
 npm ci
 
-# Create the ignored development configuration (leave githubToken empty).
-cp src/environments/environment.template.ts src/environments/environment.local.ts
 ```
 
 ### Run
@@ -98,15 +96,15 @@ cp src/environments/environment.template.ts src/environments/environment.local.t
 npm start
 ```
 
-On Windows PowerShell use `Copy-Item src/environments/environment.template.ts src/environments/environment.local.ts` instead of cp if needed. On an existing checkout, preserve an existing local configuration. Then open **http://localhost:4200**.
+No local environment file is required. Any existing ignored local configuration is left untouched and is not compiled. Open **http://localhost:4200**.
 
 ---
 
 ## GitHub API rate limits and credential safety
 
-The application can query public GitHub data without a token. Cache results, narrow searches, and respect API rate-limit responses.
+The app queries public GitHub data without authentication. It reuses an exact cached issue page for five minutes and may display a labeled stale page for up to 24 hours when throttled, offline, or facing a server failure. Requests are serialized and paused until GitHub’s reported retry/reset time (or a conservative backoff); manual retry is required.
 
-All Angular environment values used by this client are compiled into browser-delivered JavaScript. A secret is not protected merely because an environment file is ignored by Git. Both environment.ts and environment.prod.ts are tracked; keep their githubToken values empty, and never put credentials in a published build. The development configuration uses the ignored environment.local.ts file. Keep that token empty for normal use too.
+All Angular environment values used by this client are compiled into browser-delivered JavaScript. A secret is not protected merely because an environment file is ignored by Git. Development and production use tracked, credential-free configuration. The browser client does not accept a GitHub credential. Never put credentials in a published build.
 
 If authentication is needed for a deployed application, use a server-side credential flow with narrow permissions and explicit request limits; that architecture is not implemented here. See [rate-limit troubleshooting](RATE_LIMIT_FIX.md).
 ---

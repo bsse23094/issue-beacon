@@ -23,7 +23,7 @@
         </h1>
         <p class="text-xl text-white/90 mb-8 max-w-2xl mx-auto drop-shadow">
           Browse, search, and explore GitHub issues with a beautiful interface. 
-          Featuring offline support and real-time updates.
+          Featuring cached issue pages and on-demand updates.
         </p>
         
         <!-- Quick Stats -->
@@ -32,7 +32,7 @@
             <span class="text-white font-semibold">Lightning Fast</span>
           </div>
           <div class="glass-card px-6 py-3 rounded-full">
-            <span class="text-white font-semibold">Offline Ready</span>
+            <span class="text-white font-semibold">Cached Results</span>
           </div>
           <div class="glass-card px-6 py-3 rounded-full">
             <span class="text-white font-semibold">Beautiful UI</span>
@@ -63,27 +63,31 @@
       
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div class="relative">
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Repository Owner</label>
+          <label for="issue-owner" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Repository Owner</label>
           <input
             type="text"
+            id="issue-owner"
             [(ngModel)]="owner"
-            (change)="onRepoChange()"
+            (keyup.enter)="onRepoChange()"
             class="input-premium w-full transition-all"
             placeholder="facebook"
           />
         </div>
         
         <div class="relative">
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Repository Name</label>
+          <label for="issue-repo" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Repository Name</label>
           <input
             type="text"
+            id="issue-repo"
             [(ngModel)]="repo"
-            (change)="onRepoChange()"
+            (keyup.enter)="onRepoChange()"
             class="input-premium w-full transition-all"
             placeholder="react"
           />
         </div>
       </div>
+      <button type="button" (click)="onRepoChange()" class="btn-secondary mt-4 border border-cyan-300/50 rounded-lg px-4 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">Load repository</button>
+      <p class="mt-3 text-sm" style="color: rgb(var(--text-secondary))">Selected repository: {{ loadedOwner }}/{{ loadedRepo }}</p>
     </div>
 
     <!-- Filters Card -->
@@ -99,8 +103,9 @@
       
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div>
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">State</label>
+          <label for="issue-state" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">State</label>
           <select
+            id="issue-state"
             [(ngModel)]="state"
             (change)="onFilterChange()"
             class="input-premium cursor-pointer"
@@ -112,8 +117,9 @@
         </div>
         
         <div>
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Sort By</label>
+          <label for="issue-sort" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Sort By</label>
           <select
+            id="issue-sort"
             [(ngModel)]="sort"
             (change)="onFilterChange()"
             class="input-premium cursor-pointer"
@@ -125,8 +131,9 @@
         </div>
         
         <div>
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Direction</label>
+          <label for="issue-direction" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Direction</label>
           <select
+            id="issue-direction"
             [(ngModel)]="direction"
             (change)="onFilterChange()"
             class="input-premium cursor-pointer"
@@ -137,9 +144,10 @@
         </div>
         
         <div>
-          <label class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Labels</label>
+          <label for="issue-labels" class="block text-sm font-semibold mb-2" style="color: var(--text-primary);">Labels</label>
           <input
             type="text"
+            id="issue-labels"
             [(ngModel)]="labels"
             (change)="onFilterChange()"
             class="input-premium w-full transition-all"
@@ -156,41 +164,21 @@
     </div>
 
     <!-- Error State -->
-  <div *ngIf="error" class="glass-card glass-alert glass-alert--danger rounded-2xl p-8 mb-6">
+  <div *ngIf="error" role="alert" class="glass-card glass-alert glass-alert--danger rounded-2xl p-8 mb-6">
       <div class="flex items-center gap-3">
         <svg class="w-6 h-6 text-red-500" fill="currentColor" viewBox="0 0 20 20">
           <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"></path>
         </svg>
-        <p class="text-red-800 font-semibold">{{ error }}</p>
+        <p class="text-red-300 font-semibold">{{ error }}</p>
       </div>
+      <button type="button" (click)="loadIssues()" class="btn-secondary mt-4 border border-red-300/50 rounded-lg px-4 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-300">Retry</button>
     </div>
 
-    <!-- Rate Limit Help Banner -->
-  <div *ngIf="error && error.includes('rate limit')" class="glass-card glass-alert glass-alert--info rounded-2xl p-8 mb-6">
-      <div class="flex items-start gap-4">
-        <div class="w-12 h-12 bg-cyan-500 rounded-xl flex items-center justify-center flex-shrink-0">
-          <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
-          </svg>
-        </div>
-        <div class="flex-1">
-          <h3 class="text-lg font-bold text-gray-900 mb-3">💡 How to Fix Rate Limit Issue</h3>
-          <div class="space-y-3 text-sm text-gray-700">
-            <p class="font-semibold">GitHub API limits unauthenticated requests to 60 per hour. To increase this to 5,000 per hour:</p>
-            <ol class="list-decimal list-inside space-y-2 ml-4">
-              <li>Go to <a href="https://github.com/settings/tokens" target="_blank" class="text-cyan-600 hover:text-cyan-700 font-semibold underline">GitHub Settings → Developer settings → Personal access tokens</a></li>
-              <li>Click "Generate new token (classic)"</li>
-              <li>Give it a name (e.g., "IssueBeacon")</li>
-              <li><strong>Don't select any scopes</strong> (public repo access only)</li>
-              <li>Click "Generate token" and copy the token</li>
-              <li>Open <code class="bg-gray-200 px-2 py-1 rounded">src/environments/environment.ts</code></li>
-              <li>Add your token: <code class="bg-gray-200 px-2 py-1 rounded">githubToken: 'your_token_here'</code></li>
-              <li>Save and reload the app</li>
-            </ol>
-            <p class="text-xs text-gray-600 mt-4">⚠️ Never commit your token to Git! Add environment.ts to .gitignore</p>
-          </div>
-        </div>
-      </div>
+    <div *ngIf="cacheNotice" role="status" class="glass-card glass-alert glass-alert--info rounded-2xl p-6 mb-6">
+      {{ cacheNotice }}
+    </div>
+    <div *ngIf="retryAt as until" role="status" class="glass-card glass-alert glass-alert--info rounded-2xl p-6 mb-6">
+      GitHub API requests paused until {{ until | date:'medium' }}. Matching cached pages may still be available. Requests do not auto-retry.
     </div>
 
     <!-- Issues List -->
@@ -203,7 +191,7 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
             </svg>
           </div>
-          <h2 class="text-2xl font-bold gradient-text">Repository Statistics</h2>
+          <h2 class="text-2xl font-bold gradient-text">Current Page Statistics</h2>
         </div>
         
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -218,7 +206,7 @@
               </div>
             </div>
             <div class="text-3xl font-extrabold mb-1" style="color: rgb(var(--text-primary))">{{ issues.length }}</div>
-            <div class="text-sm font-medium" style="color: rgb(var(--text-secondary))">Total Issues</div>
+            <div class="text-sm font-medium" style="color: rgb(var(--text-secondary))">Issues on This Page</div>
           </div>
 
           <!-- Open Issues -->
@@ -289,7 +277,7 @@
 
       <div *ngFor="let issue of issues" 
            class="issue-card group p-6 cursor-pointer hover:shadow-2xl hover:scale-[1.02] transition-all duration-300"
-           [routerLink]="['/issue', owner, repo, issue.number]">
+           [routerLink]="['/issue', loadedOwner, loadedRepo, issue.number]">
         <div class="flex items-start gap-4">
           <!-- Issue Icon -->
           <div [class]="'text-3xl flex-shrink-0 ' + (issue.state === 'open' ? 'text-green-500' : 'text-purple-500')">

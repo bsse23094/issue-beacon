@@ -1,10 +1,12 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { GithubService, PaginationLinks } from '../../services/github.service';
 import { ThemeService } from '../../services/theme.service';
 import { Issue } from '../../models';
+import { Subscription } from 'rxjs';
+import { GithubRateLimitError, githubErrorMessage } from '../../services/github-rate-limit';
 
 @Component({
   selector: 'app-issue-list',
@@ -12,10 +14,15 @@ import { Issue } from '../../models';
   templateUrl: './issue-list.component.html',
   styleUrl: './issue-list.component.css'
 })
-export class IssueListComponent implements OnInit {
+export class IssueListComponent implements OnInit, OnDestroy {
   issues: Issue[] = [];
   loading = false;
   error: string | null = null;
+  cacheNotice: string | null = null;
+  retryAt: number | null = null;
+  loadedOwner = 'facebook';
+  loadedRepo = 'react';
+  private request?: Subscription;
   
   // Repository info
   owner = 'facebook';
@@ -41,14 +48,26 @@ export class IssueListComponent implements OnInit {
     this.loadIssues();
   }
 
+  ngOnDestroy() {
+    this.request?.unsubscribe();
+  }
+
   loadIssues() {
+    this.request?.unsubscribe();
     this.loading = true;
     this.error = null;
+    this.cacheNotice = null;
+    this.retryAt = null;
+    this.issues = [];
+    this.paginationLinks = {};
 
-    console.log('Loading issues for:', this.owner, '/', this.repo);
-
-    this.githubService
-      .getIssues(this.owner, this.repo, {
+    if (!this.loadedOwner || !this.loadedRepo) {
+      this.error = 'Enter both a repository owner and name.';
+      this.loading = false;
+      return;
+    }
+    this.request = this.githubService
+      .getIssues(this.loadedOwner, this.loadedRepo, {
         state: this.state,
         labels: this.labels || undefined,
         sort: this.sort,
@@ -57,31 +76,21 @@ export class IssueListComponent implements OnInit {
         per_page: this.perPage,
       })
       .subscribe({
-        next: ({ issues, links }) => {
-          console.log('Received issues:', issues.length);
-          this.issues = issues;
-          this.paginationLinks = links;
+        next: result => {
+          this.issues = result.issues;
+          this.paginationLinks = result.links;
+          this.retryAt = result.retryAt ?? null;
+          if (result.source === 'cache') {
+            const age = new Date(result.cachedAt).toLocaleString();
+            this.cacheNotice = result.stale
+              ? `Showing a stale cached page from ${age}. Live refresh unavailable.`
+              : `Showing a matching cached page from ${age}.`;
+          }
           this.loading = false;
-          
-          if (issues.length === 0) {
-            this.error = 'No issues found. Try adjusting your filters.';
-          }
         },
-        error: (err) => {
-          console.error('Error in component:', err);
-          
-          if (err.status === 0) {
-            this.error = 'Network error. Please check your internet connection.';
-          } else if (err.status === 403) {
-            this.error = '⚠️ GitHub API rate limit exceeded. Add a GitHub token in environment.ts or try again in an hour. See console for instructions.';
-          } else if (err.status === 404) {
-            this.error = 'Repository not found. Please check the owner and repo name.';
-          } else if (err.message && err.message.includes('No cached data')) {
-            this.error = '⚠️ GitHub API rate limit exceeded and no cached data available. Please add a GitHub Personal Access Token in environment.ts to continue. Check console for instructions.';
-          } else {
-            this.error = 'Failed to load issues. Please try again.';
-          }
-          
+        error: err => {
+          this.error = githubErrorMessage(err, 'Failed to load issues. Please try again.');
+          this.retryAt = err instanceof GithubRateLimitError ? err.retryAt : null;
           this.loading = false;
         },
       });
@@ -93,6 +102,8 @@ export class IssueListComponent implements OnInit {
   }
 
   onRepoChange() {
+    this.loadedOwner = this.owner.trim();
+    this.loadedRepo = this.repo.trim();
     this.currentPage = 1;
     this.loadIssues();
   }

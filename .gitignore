@@ -42,5 +42,5 @@ testem.log
 Thumbs.db
 .vercel
 
-# Local environment file with personal token
+# Legacy local environment file (ignored and no longer compiled)
 /src/environments/environment.local.ts

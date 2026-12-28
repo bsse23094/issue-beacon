@@ -1,9 +1,10 @@
+import { githubErrorMessage } from '../../services/github-rate-limit';
 import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { GithubService } from '../../services/github.service';
-import { forkJoin, of, throwError } from 'rxjs';
-import { catchError, map, switchMap } from 'rxjs/operators';
+import { forkJoin, of } from 'rxjs';
+import { map, switchMap } from 'rxjs/operators';
 
 interface UserCompareStats {
   profile: any;
@@ -81,7 +82,7 @@ export class UserCompareComponent {
         this.loading = false;
       },
       error: (err) => {
-        this.error = err?.message || 'Unable to compare users right now.';
+        this.error = githubErrorMessage(err, 'Unable to compare users right now.');
         this.loading = false;
       }
     });
@@ -144,10 +145,7 @@ export class UserCompareComponent {
       repos: this.fetchRepos(username),
       events: this.github.getUserEvents(username)
     }).pipe(
-      map(({ profile, repos, events }) => this.composeStats(profile, repos, events)),
-      catchError(() => {
-        return throwError(() => new Error(`Unable to load data for ${username}`));
-      })
+      map(({ profile, repos, events }) => this.composeStats(profile, repos, events))
     );
   }
 
